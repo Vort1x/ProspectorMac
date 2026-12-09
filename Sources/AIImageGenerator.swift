@@ -13,7 +13,11 @@ import Foundation
 // fichiers distincts (`ambiance-N.jpg`) pour être remplacés par les vraies
 // photos du commerce le jour de la mise en ligne.
 enum AIImage {
-    static let endpoint = "http://127.0.0.1:31416/ai/images"
+    /// Base du scraper local (surchargeable pour tester un port fermé).
+    static var base: String {
+        ProcessInfo.processInfo.environment["PROSPECTOR_SCRAPER"] ?? "http://127.0.0.1:31416"
+    }
+    static var endpoint: String { base + "/ai/images" }
 
     // Directives communes. Les négations dans le prompt positif sont mal
     // obéies : le texte/enseignes et les visages sont bannis côté scraper, via
@@ -114,10 +118,44 @@ enum AIImage {
         return Array(list.prefix(max(1, min(4, count))))
     }
 
+    /// Résultat d'une tentative : les fichiers écrits, et la raison de l'échec
+    /// s'il y en a une (jamais silencieux : l'utilisateur voit pourquoi).
+    struct Outcome {
+        var names: [String] = []
+        var failure: String?
+    }
+
+    /// Vérifie que le scraper répond ET qu'il connaît la route des images.
+    /// Un scraper lancé avant cette version renvoie 404 : message explicite
+    /// plutôt qu'un silence.
+    static func checkScraper() async -> String? {
+        guard let url = URL(string: base + "/ai/health") else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else {
+            return "Génération d'images impossible : le scraper ne répond pas (\(base)). Lancez « cd scraper-engine && node src/server.js »."
+        }
+        if http.statusCode == 404 {
+            return "Génération d'images impossible : votre scraper est trop ancien. Arrêtez-le et relancez « node src/server.js »."
+        }
+        guard http.statusCode == 200 else {
+            return "Génération d'images impossible : le scraper a répondu HTTP \(http.statusCode)."
+        }
+        return nil
+    }
+
     /// Demande les images au scraper local et les enregistre dans le dossier du site
-    /// (`ambiance-1.jpg`, `ambiance-2.jpg`…). Renvoie les noms créés, [] en cas d'échec.
-    static func generate(prompts: [String], into dir: URL, startIndex: Int) async -> [String] {
-        guard !prompts.isEmpty, let url = URL(string: endpoint) else { return [] }
+    /// (`ambiance-1.jpg`, `ambiance-2.jpg`…).
+    static func generate(prompts: [String], into dir: URL, startIndex: Int) async -> Outcome {
+        guard !prompts.isEmpty, let url = URL(string: endpoint) else {
+            return Outcome(failure: "Aucun prompt d'image à envoyer.")
+        }
+        if let blocker = await checkScraper() {
+            print("[AIImage] \(blocker)")
+            return Outcome(failure: blocker)
+        }
+
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         // 4 images × ~20 s + démarrage du navigateur : marge large, jamais bloquant.
@@ -128,10 +166,30 @@ enum AIImage {
             "resolution": "768x512",
         ])
 
-        guard let (payload, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-              let images = json["images"] as? [[String: Any]], !images.isEmpty else { return [] }
+        let payload: Data
+        let response: URLResponse
+        do {
+            (payload, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            let msg = "Génération d'images interrompue : \(error.localizedDescription)"
+            print("[AIImage] \(msg)")
+            return Outcome(failure: msg)
+        }
+
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+        guard status == 200 else {
+            let detail = (json?["message"] as? String) ?? (json?["error"] as? String) ?? "HTTP \(status)"
+            let msg = "Perchance n'a pas généré d'image (\(detail)). Le site se génère sans."
+            print("[AIImage] \(msg)")
+            return Outcome(failure: msg)
+        }
+
+        guard let images = json?["images"] as? [[String: Any]], !images.isEmpty else {
+            let msg = "Perchance n'a renvoyé aucune image. Le site se génère sans."
+            print("[AIImage] \(msg)")
+            return Outcome(failure: msg)
+        }
 
         var names: [String] = []
         for img in images {
@@ -145,6 +203,15 @@ enum AIImage {
             } catch { continue }
             try? FileManager.default.removeItem(atPath: tmpPath)
         }
-        return names
+
+        // Perchance peut renvoyer 200 avec moins d'images que demandé.
+        var failure: String?
+        if names.isEmpty {
+            failure = "Les images générées n'ont pas pu être enregistrées dans le dossier du site."
+        } else if names.count < prompts.count {
+            failure = "\(names.count) image(s) sur \(prompts.count) générée(s) — les autres ont échoué."
+        }
+        if let failure { print("[AIImage] \(failure)") }
+        return Outcome(names: names, failure: failure)
     }
 }

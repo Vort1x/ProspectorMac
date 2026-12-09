@@ -1872,6 +1872,8 @@ struct ProspectDetailView: View {
     @State private var emailError: String?
     @State private var pitchError: String?
     @State private var maquetteError: String?
+    /// Raison visible d'une génération d'images qui a échoué (jamais muet).
+    @State private var aiImagesNote: String?
 
     /// Nombre de photos minimal pour que le site respire (hero + galerie).
     /// En dessous, on complète avec des illustrations IA (Perchance).
@@ -2129,6 +2131,9 @@ struct ProspectDetailView: View {
                     if let err = maquetteError {
                         Text(err).font(.caption).foregroundColor(.red)
                     }
+                    if let note = aiImagesNote {
+                        Text(note).font(.caption).foregroundColor(.orange)
+                    }
                     if isGeneratingMaquette {
                         ProgressView("Génération de l'aperçu...")
                     } else if let existing = siteFileURL {
@@ -2153,6 +2158,9 @@ struct ProspectDetailView: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
+                        Text("Photos d'ambiance : générées seulement si le commerce a moins de 4 photos exploitables (jamais à la place de ses vraies photos).")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
                     }
                 }
                 .padding()
@@ -2464,6 +2472,7 @@ struct ProspectDetailView: View {
     private func generateAndOpenMaquette(force: Bool = false) async {
         isGeneratingMaquette = true
         maquetteError = nil
+        aiImagesNote = nil
         defer { isGeneratingMaquette = false }
 
         do {
@@ -2502,7 +2511,17 @@ struct ProspectDetailView: View {
                     category: liveProspect.category ?? "commerce",
                     count: needed
                 )
-                localPhotos += await AIImage.generate(prompts: prompts, into: dir, startIndex: localPhotos.count)
+                let outcome = await AIImage.generate(prompts: prompts, into: dir, startIndex: localPhotos.count)
+                localPhotos += outcome.names
+                aiImagesNote = outcome.failure
+                print("[AIImage] \(outcome.names.count)/\(needed) générée(s)\(outcome.failure.map { " — \($0)" } ?? "") — total \(localPhotos.count) photos")
+            } else if appState.useAIImages {
+                // Le commerce a déjà de vraies photos : rien à générer, et on le dit
+                // (sinon l'absence d'images IA passe pour un bug).
+                aiImagesNote = "\(localPhotos.count) photos du commerce trouvées : aucune image générée."
+                print("[AIImage] ignoré : \(localPhotos.count) photo(s) réelle(s) (minimum requis : \(Self.minimumPhotos) pour déclencher la génération)")
+            } else {
+                print("[AIImage] ignoré : réglage désactivé")
             }
             // 1c) Carte du quartier (screenshot Maps réel) pour la page Contact
             let mapName = await downloadMapShot(lat: liveProspect.latitude, lon: liveProspect.longitude, dir: dir)
