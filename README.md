@@ -56,7 +56,8 @@ Concrètement, l'app fait 3 choses :
 - **Audit de site existant** via le scraper local (HTTPS, SEO, images, responsive, captures avant/après).
 - **Génération de site vitrine** (Accueil, Prestations, Galerie, Contact) :
   - **8 thèmes visuels** (éditorial bistrot, feu-matière, lumière côtière, marché frais, soin apaisé, service net, fiesta gourmande, geste artisanal), attribués de façon **déterministe** — un commerce = un univers, jamais deux sites pareils.
-  - **Vraies images** : d'abord celles du site existant du commerce (`/scrape/site-images`), puis les photos Google — avatars et logos exclus.
+  - **Images** : d'abord les vraies photos du site existant (`/scrape/site-images`), puis les photos Google — avatars et logos exclus.
+  - **Aucune image exploitable ? Visuels d'ambiance IA** : Perchance génère 4 photos (intérieur, détail, produits, lumière) adaptées au métier — **sans clé API**. Fichiers `ambiance-N.jpg`, prêts à être remplacés par les vraies photos du commerce.
   - Textes rédigés par IA (FreeLLMAPI), mise en page 100 % locale.
 - **Aperçu réel** dans une vraie fenêtre `WKWebView` (jamais de `.sheet` imbriqué).
 - **Kit commercial IA** : email prêt à envoyer (`mailto:` pré-rempli avec lien maquette) + script d'appel téléphonique (accroche, argumentaire, objections).
@@ -70,13 +71,15 @@ Géolocalisation (CoreLocation)
     → Filtrage sans-site / site obsolète + audit Playwright
       → Enrichissement OSINT (pages /contact, mentions-légales, annuaires publics)
         → Récup photos + avis réels
-          → FreeLLMAPI (http://127.0.0.1:31415/v1) génère textes + structure JSON
-            → Assemblage local (SiteBuilder + DesignSystem, 8 thèmes)
+          → Aucune photo ? Perchance (via le scraper local) génère 4 illustrations IA
+            → FreeLLMAPI (http://127.0.0.1:31415/v1) génère textes + structure JSON
+              → Assemblage local (SiteBuilder + DesignSystem, 8 thèmes)
               → Préview WKWebView + export Figma + email / pitch
 ```
 
 - **Moteur IA (FreeLLMAPI)** : instance locale sur `http://127.0.0.1:31415/v1` (endpoint `/v1/chat/completions`, compatible SDK OpenAI). Clé `freellmapi-...` à saisir dans les **Réglages** de l'app (stockée en `UserDefaults`, jamais dans le code).
 - **Scraper** : micro-service Node.js + Playwright sur le port `31416` (Google Maps, images du site, mapshot, rate-limiting).
+- **Images IA (Perchance)** : `POST /ai/images` du scraper pilote la page `perchance.org/perchance-ai-api` dans un vrai Chrome visible (aucune clé, aucun compte). Cloudflare bloque le mode headless : la fenêtre Chrome s'ouvre ~20 s par image et se referme seule après 3 min d'inactivité. Désactivable dans **Réglages → Paramètres**.
 
 ## 🖥️ Compatibilité
 
@@ -118,11 +121,13 @@ Au premier lancement : ouvre les **Réglages**, colle ta clé `freellmapi-...`, 
 
 ```
 Sources/
-  ProspectorMac.swift   # UI SwiftUI + pipeline de génération
-  SiteBuilder.swift      # CSS, héros, assemblage des pages (design local)
-  DesignSystem.swift     # 8 thèmes + attribution déterministe par commerce
+  ProspectorMac.swift    # UI SwiftUI + pipeline de génération
+  SiteBuilder.swift       # CSS, héros, assemblage des pages (design local)
+  DesignSystem.swift      # 8 thèmes + attribution déterministe par commerce
+  AIImageGenerator.swift  # visuels d'ambiance IA (Perchance) quand le commerce n'a pas de photo
 scraper-engine/
   src/server.js          # scraping Google Maps, images du site, mapshot
+  src/perchance.js       # génération d'images IA sans clé (Chrome piloté + profil persistant)
 figma-plugin/
   manifest.json + code.js # dessine la maquette dans Figma depuis le JSON exporté
 Skills/

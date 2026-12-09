@@ -2,6 +2,7 @@ import express from 'express';
 import { chromium } from 'playwright';
 import cors from 'cors';
 import fs from 'fs';
+import * as perchance from './perchance.js';
 
 const app = express();
 const PORT = process.env.SCRAPER_PORT || 31416;
@@ -905,8 +906,41 @@ app.post('/scrape/societe-com', async (req, res) => {
     }
 });
 
+// ---------- Images IA (Perchance, sans clé API) ----------
+// Le site du commerce n'a aucune photo exploitable ? On fabrique des
+// illustrations (façade, intérieur, savoir-faire) pour que la maquette ne
+// parte jamais avec un hero vide. Le moteur Perlchance tourne dans un vrai
+// Chrome visible : aucune clé, aucun compte.
+app.get('/ai/health', (req, res) => {
+    res.json(perchance.status());
+});
+
+app.post('/ai/images', async (req, res) => {
+    const { prompts, resolution, negativePrompt } = req.body || {};
+    if (!Array.isArray(prompts) || prompts.length === 0) {
+        return res.status(400).json({ error: 'prompts (array) required' });
+    }
+    if (process.env.PERCHANCE_DISABLE === '1') {
+        return res.status(503).json({ error: 'ai_images_disabled' });
+    }
+    try {
+        const out = await perchance.generateImages(prompts, {
+            resolution: typeof resolution === 'string' ? resolution : undefined,
+            negativePrompt: typeof negativePrompt === 'string' ? negativePrompt : undefined,
+        });
+        res.json(out);
+    } catch (e) {
+        res.status(502).json({
+            error: e.code || 'perchance_failed',
+            message: String(e.message || e).split('\n')[0],
+            details: e.details || [],
+        });
+    }
+});
+
 async function shutdown() {
     console.log('Shutting down scraper engine...');
+    await perchance.shutdown().catch(() => {});
     if (context) await context.close();
     if (browser) await browser.close();
     process.exit(0);

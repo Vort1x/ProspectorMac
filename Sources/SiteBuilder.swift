@@ -550,7 +550,10 @@ enum SiteBuilder {
     static func prompt(page: SitePage, data: SiteInput, ds: DesignSystem, photoNote: String? = nil) -> String {
         var facts: [String] = ["Nom : \(data.name)", "Métier : \(data.category)", "Ville : \(data.city)"]
         if let r = data.rating, r > 0 { facts.append("Note Google : \(String(format: "%.1f", r))/5 (\(data.reviewCount ?? 0) avis — tu peux la mentionner, JAMAIS inventer d'avis clients)") }
-        if !data.photoNames.isEmpty { facts.append("Photos réelles disponibles (\(data.photoNames.count)) — ne les décris pas, le site les affiche déjà") }
+        if !data.photoNames.isEmpty {
+            let realPhotos = data.photoNames.count
+            facts.append("Photos disponibles (\(realPhotos)) — ne les décris pas, le site les affiche déjà")
+        }
         let factsBlock = facts.joined(separator: "\n")
         let common = """
         Tu es un concepteur-rédacteur qui écrit les TEXTES d'un site vitrine français haut de gamme.
@@ -845,7 +848,9 @@ enum SiteBuilder {
         if let r = data.rating, r > 0 {
             badge = "<div class=\"hero-badge\"><span class=\"stars\">★★★★★</span> <strong>\(String(format: "%.1f", r))</strong> (\(data.reviewCount ?? 0) avis)</div>"
         } else { badge = "" }
-        return "<figure class=\"hero-media\"><img src=\"\(n)\" alt=\"\(esc(data.name))\"><figcaption style=\"display:none\">Photo du commerce</figcaption>\(badge)</figure>"
+        let alt = data.name
+        let caption = "Photo du commerce"
+        return "<figure class=\"hero-media\"><img src=\"\(n)\" alt=\"\(esc(alt))\"><figcaption style=\"display:none\">\(caption)</figcaption>\(badge)</figure>"
     }
 
     static func ctaRow(data: SiteInput) -> String {

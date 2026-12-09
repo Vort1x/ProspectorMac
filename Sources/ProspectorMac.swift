@@ -202,12 +202,21 @@ struct WebsiteAudit: Codable {
     @Published var availableModels: [String] = []
     @Published var userProfile = UserProfile()
     @Published var showingOnboarding = false
+    // Illustrations IA (Perchance) quand le commerce n'a aucune photo exploitable.
+    @Published var useAIImages: Bool = true {
+        didSet { UserDefaults.standard.set(useAIImages, forKey: Self.aiImagesKey) }
+    }
     private let profileKey = "prospector.userProfile"
     private static let apiKeyKey = "prospector.apiKey"
+    private static let aiImagesKey = "prospector.useAIImages"
 
     init() {
         // Plus AUCUNE clé en dur : on recharge celle saisie dans Réglages.
         apiKey = UserDefaults.standard.string(forKey: Self.apiKeyKey) ?? ""
+        // Par défaut activé : la maquette ne doit jamais partir sans image.
+        if UserDefaults.standard.object(forKey: Self.aiImagesKey) != nil {
+            useAIImages = UserDefaults.standard.bool(forKey: Self.aiImagesKey)
+        }
         if let data = UserDefaults.standard.data(forKey: profileKey),
            let saved = try? JSONDecoder().decode(UserProfile.self, from: data) {
             userProfile = saved
@@ -1863,6 +1872,10 @@ struct ProspectDetailView: View {
     @State private var emailError: String?
     @State private var pitchError: String?
     @State private var maquetteError: String?
+
+    /// Nombre de photos minimal pour que le site respire (hero + galerie).
+    /// En dessous, on complète avec des illustrations IA (Perchance).
+    private static let minimumPhotos = 4
     @State private var isEnriching = false
     @State private var enrichError: String?
 
@@ -2469,23 +2482,35 @@ struct ProspectDetailView: View {
                 dir = freshSiteDir(for: liveProspect)
             }
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            // 0) UN thème dealé pour ce commerce (jamais deux sites pareils) : calculé
+            // avant les photos, car il guide aussi les prompts des illustrations IA.
+            // (CSS local toujours valide, tokens des skills Hallmark + Impeccable)
+            let ds = dealTheme(name: liveProspect.name ?? "commerce", category: liveProspect.category)
             // 1) Photos Google téléchargées en local (garantit l'affichage)
             let googlePhotos = await downloadMaquettePhotos(Array((liveProspect.photoURLs ?? []).prefix(4)), dir: dir)
             // 1a) VRAIES photos du site du commerce (vitrine, plats, réalisations) :
             // le scraper va sur le site existant et en extrait les images — en premier,
             // car ce sont les plus représentatives. Best-effort : repli Google sinon.
             let sitePhotos = await downloadSiteImages(liveProspect.website, dir: dir, max: max(0, 6 - googlePhotos.count))
-            let localPhotos = Array((sitePhotos + googlePhotos).prefix(6))
-            // 1b) Carte du quartier (screenshot Maps réel) pour la page Contact
+            var localPhotos = Array((sitePhotos + googlePhotos).prefix(6))
+            // 1b) Toujours AUCUNE image exploitable ? Perchance (via le scraper local,
+            // sans clé API) fabrique des illustrations de démonstration : la maquette
+            // n'arrive jamais avec un hero vide devant le commerçant.
+            if appState.useAIImages && localPhotos.count < Self.minimumPhotos {
+                let needed = Self.minimumPhotos - localPhotos.count
+                let prompts = AIImage.prompts(
+                    category: liveProspect.category ?? "commerce",
+                    count: needed
+                )
+                localPhotos += await AIImage.generate(prompts: prompts, into: dir, startIndex: localPhotos.count)
+            }
+            // 1c) Carte du quartier (screenshot Maps réel) pour la page Contact
             let mapName = await downloadMapShot(lat: liveProspect.latitude, lon: liveProspect.longitude, dir: dir)
-            // 1c) L'IA "regarde" la première photo (ambiance, plats, décor) — best-effort
+            // 1d) L'IA "regarde" la première photo (ambiance, plats, décor) — best-effort
             let photoNote: String? = await {
                 guard let first = localPhotos.first else { return nil }
                 return await aiService.describePhoto(atPath: dir.appendingPathComponent(first).path)
             }()
-            // 2) UN thème dealé pour ce commerce (jamais deux sites pareils) + CSS local
-            // (toujours valide, tokens des skills Hallmark + Impeccable)
-            let ds = dealTheme(name: liveProspect.name ?? "commerce", category: liveProspect.category)
             let p = liveProspect
             let data = SiteInput(
                 name: p.name ?? "Entreprise", category: p.category ?? "commerce",
@@ -2711,6 +2736,11 @@ struct SettingsView: View {
 
                 Section(header: Text("Paramètres")) {
                     Stepper("Rayon: \(Int(appState.radius)) km", value: $appState.radius, in: 1...30)
+
+                    Toggle("Générer des photos d'ambiance si le commerce n'en a pas", isOn: $appState.useAIImages)
+                    Text("Générées via Perchance, sans clé API : un Chrome visible s'ouvre le temps de la génération (~20 s par image).")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
 
                 Section(header: Text("Statut de la connexion")) {
