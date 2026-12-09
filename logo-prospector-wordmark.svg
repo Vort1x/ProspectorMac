@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 120" width="420" height="120" role="img" aria-labelledby="t">
+  <title id="t">ProspectorMac</title>
+  <!-- Lockup horizontal : l'épingle + le nom. Le nom reste en texte SVG
+       (empattement à la Didot, repli Georgia) pour rester lisible et léger. -->
+  <g transform="translate(0 0)">
+    <path d="M48 5 C25.4 5 7 23.4 7 46 C7 75.5 48 115 48 115 C48 115 89 75.5 89 46 C89 23.4 70.6 5 48 5 Z"
+          fill="none" stroke="#12212E" stroke-width="4.5" stroke-linejoin="round"/>
+    <circle cx="48" cy="46" r="8.5" fill="#C2410C"/>
+  </g>
+  <text x="118" y="66"
+        font-family="Didot, 'Bodoni 72', 'Playfair Display', Georgia, 'Times New Roman', serif"
+        font-size="40" letter-spacing="0.4" fill="#12212E">Prospector<tspan fill="#C2410C">Mac</tspan></text>
+</svg>
